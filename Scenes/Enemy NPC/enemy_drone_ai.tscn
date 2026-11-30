@@ -57,7 +57,7 @@ radius = 30.0
 radius = 1.0
 
 [sub_resource type="SphereShape3D" id="SphereShape3D_r1yhu"]
-radius = 5.0
+radius = 8.0
 
 [node name="EnemyDrone" type="CharacterBody3D" unique_id=1527454022]
 collision_layer = 2
@@ -93,20 +93,24 @@ metadata/_custom_type_script = "uid://cmgcelj1qxg8o"
 
 [node name="ProximitySensor" type="Area3D" parent="." unique_id=1934109462]
 unique_name_in_owner = true
+visible = false
 collision_layer = 0
 monitorable = false
 script = ExtResource("7_n7gd0")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="ProximitySensor" unique_id=2006364433]
 shape = SubResource("SphereShape3D_n7gd0")
+debug_color = Color(7.70092e-07, 0.58778065, 0.76715887, 0.41960785)
 
 [node name="MinDistanceToPlayer" type="CollisionShape3D" parent="." unique_id=1408312785]
 shape = SubResource("CylinderShape3D_n7gd0")
 disabled = true
+debug_color = Color(0.88235295, 0, 0.8156863, 0.105882354)
 
 [node name="MaxDistanceToPlayer" type="CollisionShape3D" parent="." unique_id=999515168]
 shape = SubResource("CylinderShape3D_ssi3f")
 disabled = true
+debug_color = Color(0.972549, 0, 0.4392157, 0.18039216)
 
 [node name="RamAreaCollider" type="Area3D" parent="." unique_id=1596509278]
 unique_name_in_owner = true
@@ -120,5 +124,4 @@ disabled = true
 
 [node name="RamTriggerDistance" type="CollisionShape3D" parent="." unique_id=363026689]
 shape = SubResource("SphereShape3D_r1yhu")
-disabled = true
-debug_color = Color(0.6282837, 0.5309775, 5.7756904e-07, 0.41960785)
+debug_color = Color(0.14886999, 0.5389082, 0.9307557, 0.41960785)

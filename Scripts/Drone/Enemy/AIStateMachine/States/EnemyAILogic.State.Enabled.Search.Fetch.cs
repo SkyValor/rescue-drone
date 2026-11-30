@@ -62,7 +62,7 @@ public partial class EnemyAILogic
 
                         return;
                     }
-                    OnMovingAlongPath(delta, settings.MaxSpeed);
+                    ComputeVelocity(delta, settings.MaxSpeed);
                 }
                 catch (System.Exception ex)
                 {

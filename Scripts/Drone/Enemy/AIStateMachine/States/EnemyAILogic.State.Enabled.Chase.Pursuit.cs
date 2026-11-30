@@ -16,8 +16,7 @@ public partial class EnemyAILogic
         /// The first is useful to avoid cases in which the player drone is way too close to the enemy and hinder its sight sensor and weapons.
         /// </summary>
         [Meta]
-        public partial record Pursuit : Chase, IGet<Input.PlayerDroneTooClose>, IGet<Input.PlayerDroneCloseEnough>,
-            IGet<Input.Moved>
+        public partial record Pursuit : Chase, IGet<Input.TriggerRam>, IGet<Input.Moved>
         {
             private readonly Color DebugMinDistanceColor = new(Colors.AntiqueWhite, 0.02f);
             private readonly Color DebugMaxDistanceColor = new(Colors.DarkGoldenrod, 0.045f);
@@ -37,86 +36,139 @@ public partial class EnemyAILogic
                 var data = Get<Data>();
                 var enemy = Get<EnemyAIDrone>();
                 var player = Get<IGameRepo>().PlayerDrone.Value;
-                
                 var settings = Get<EnemyDroneSettings>();
-                var enemyPosition = enemy.GlobalPosition;
-                var playerPosition = data.LastPlayerSvoNode.Position;
 
-                DrawMinMaxDistance(enemyPosition, settings.MinDistance, settings.MaxDistance);
-                DrawIdealTarget();
-                DrawPathEnd(data);
+                DebugDraw();
 
-                var playerPastThreshold = playerPosition.DistanceTo(data.LastRepathPosition) >= settings.RepathThreshold;
-                if (data.SvoPath is null || playerPastThreshold)
+                var enemySvoPosition = data.EnemySvoNode.Position;
+                var playerSvoPosition = data.LastPlayerSvoNode.Position;
+                
+                var toPlayer = playerSvoPosition - enemySvoPosition;
+                var toPlayerHorizontal = toPlayer with { Y = 0f };
+                if (PlayerInStackingDistance(toPlayerHorizontal.Length(), settings.StackingDistance))
+                    return To<Ramming>();
+                
+                if (PathwayIsEmpty(data.SvoPath) || PlayerPassedThreshold(player, data, settings))
                 {
-                    DebugConsole.Print("Either the path is null or the player moved a bunch. Recalculate SVO pathway.");
-                    var recalculated = RecalculateSVOPathway(data, enemy, player, settings);
-                    if (!recalculated) return ToSelf();
+                    var idealTarget = GetIdealTarget(enemySvoPosition, playerSvoPosition, toPlayerHorizontal);
+                    RequestRepath(idealTarget, enemy, player);
+                }
+                if (PathwayIsEmpty(data.SvoPath))
+                {
+                    // Cannot proceed as there is no path to follow
+                    return ToSelf();
                 }
 
-                TravelToSweetSpot(enemy, player, settings, input.Delta);
+                ComputeVelocity(input.Delta, settings.MaxSpeed, false);
+                ComputeSmoothRotation(enemy, toPlayerHorizontal, settings.TurnSpeed, (float) input.Delta);
                 return ToSelf();
             }
-            
-            #region Debug Drawing
 
-            private void DrawMinMaxDistance(Vector3 position, float minDistance, float maxDistance)
+            private static bool PlayerInStackingDistance(float horizontalDistance, float stackingDistance)
             {
-                DebugDraw3D.DrawCylinderAb(
-                    a: position + Vector3.Down * 0.25f,
-                    b: position + Vector3.Up * 0.25f,
-                    radius: minDistance,
-                    color: DebugMinDistanceColor);
-                DebugDraw3D.DrawCylinderAb(
-                    a: position + Vector3.Down * 0.1f,
-                    b: position + Vector3.Up * 0.1f,
-                    radius: maxDistance,
-                    color: DebugMaxDistanceColor);
-            }
-
-            private void DrawIdealTarget()
-            {
-                if (DebugIdealTarget is null) return; 
-                DebugDraw3D.DrawSphere((Vector3) DebugIdealTarget, color: DebugIdealTargetColor);
-            }
-
-            private void DrawPathEnd(Data data)
-            {
-                if (data.SvoPath is null || data.SvoPath.Length == 0) return;
-                DebugDraw3D.DrawSphere(data.SvoPath[^1], color: DebugPathEndColor);
+                return horizontalDistance <= stackingDistance;
             }
             
-            #endregion
-
-            private bool RecalculateSVOPathway(Data data, EnemyAIDrone enemy, PlayerDrone player, EnemyDroneSettings settings)
+            private static bool PathwayIsEmpty(Vector3[] pathway)
             {
-                var idealTarget = CalculateDynamicPursuitTarget();
+                return pathway is null || pathway.Length == 0;
+            }
+            
+            private static bool PlayerPassedThreshold(PlayerDrone player, Data data, EnemyDroneSettings settings)
+            {
+                var playerPosition = player.GlobalPosition;
+                return playerPosition.DistanceTo(data.LastRepathPosition) >= settings.RepathThreshold;
+            }
+
+            /// <summary>
+            /// Calculate and return the ideal position in world space where the enemy drone should be relative to
+            /// the player drone. The ideal target will only take in consideration the horizontal distance (XZ-axis)
+            /// between enemy and player and strive for a sweet spot between minimum distance and maximum distance.
+            ///
+            /// The returned value will also have in consideration to have a height (Y-axis) that is eye-level to
+            /// the player drone.
+            /// </summary>
+            private Vector3 GetIdealTarget(Vector3 enemySvoPosition, Vector3 playerSvoPosition, Vector3 toPlayerHorizontal)
+            {
+                var settings = Get<EnemyDroneSettings>();
+                var directionToPlayer = toPlayerHorizontal.Normalized();
+                
+                var idealTarget = playerSvoPosition - directionToPlayer * settings.SweetSpot;
+                idealTarget = ApplyPreferredHeightOffset(idealTarget, enemySvoPosition, playerSvoPosition,
+                    settings.PreferredHeightOffset);
+
+                DebugIdealTarget = idealTarget;
+                return idealTarget;
+            }
+
+            private void RequestRepath(Vector3 idealTarget, EnemyAIDrone enemy, PlayerDrone player)
+            {
                 var path = GeneratePathway(enemy.GlobalPosition, idealTarget);
                 if (path.Length == 0)
                 {
                     DebugConsole.PrintError("Error in state Pursuit. Generated path is empty.");
-                    return false;
+                    return;
                 }
                 if (path.Length == 1)
                 {
                     DebugConsole.Print("Path has one point. We are currently on the spot.");
-                    return false;
+                    return;
                 }
                 
-                // var idealTarget = CalculatePursuitTarget(enemy, player, settings);
-                // DebugIdealTarget = idealTarget;
-                //
-                // var path = GeneratePathway(enemy.GlobalPosition, idealTarget);
-                // if (path.Length <= 0)
-                // {
-                //     DebugConsole.PrintWarning("Warning in state Pursuit. Generated path is empty.");
-                //     return false;
-                // }
-                
+                var data = Get<Data>();
                 data.SvoPath = path;
                 data.CurrentPathIndex = path.Length == 1 ? 0 : 1;
                 data.LastRepathPosition = player.GlobalPosition;
-                return true;
+            }
+
+            public Transition On(in Input.TriggerRam input)
+            {
+                return To<Ramming>();
+            }
+            
+            private Vector3 CalculateDynamicPursuitTarget()
+            {
+                var data = Get<Data>();
+                var enemySvoPosition = data.EnemySvoNode.Position;
+                var playerSvoPosition = data.LastPlayerSvoNode.Position;
+
+                var toPlayer = playerSvoPosition - enemySvoPosition;
+                var toPlayerXZ = toPlayer with { Y = 0f };
+                // var horizontalDistance = toPlayerXZ.Length();
+                // if (horizontalDistance < 1.5f)
+                // {
+                //     // If the enemy is directly above or below the player,
+                //     // add a horizontal offset to force it to step out of the side
+                //     var sideStep = new Vector3(-toPlayer.Z, 0f, toPlayer.X).Normalized();
+                //     if (sideStep == Vector3.Zero) sideStep = Vector3.Forward;
+                // }
+
+                var settings = Get<EnemyDroneSettings>();
+                var distanceSweetSpot = (settings.MinDistance + settings.MaxDistance) * 0.5f;
+                // var distanceToPlayer = toPlayerXZ.Length();
+
+                // // The target speed increases as the player gets farther away from the 'sweet spot' and closer to MaxDistance.
+                // // Overshooting MaxDistance keeps the target speed at MaxSpeed.
+                // var percentage = Utils.PercentageCalculate(distanceSweetSpot, settings.MaxDistance, distanceToPlayer);
+                // percentage = Mathf.Clamp(percentage, 0f, 1f);
+                // var targetSpeed = Mathf.Lerp(0f, settings.MaxSpeed, percentage);
+
+                var directionToPlayer = toPlayerXZ.Normalized();
+                var idealTarget = playerSvoPosition - directionToPlayer * distanceSweetSpot;
+                idealTarget = ApplyPreferredHeightOffset(idealTarget, enemySvoPosition, playerSvoPosition, settings.PreferredHeightOffset);
+                DebugIdealTarget = idealTarget;
+                return idealTarget;
+            }
+            
+            private static Vector3 ApplyPreferredHeightOffset(Vector3 idealTarget, Vector3 enemyPosition,
+                Vector3 playerPosition, float heightOffset)
+            {
+                if (enemyPosition.Y > playerPosition.Y)
+                    idealTarget.Y = playerPosition.Y + heightOffset;
+                if (enemyPosition.Y < playerPosition.Y)
+                    idealTarget.Y = playerPosition.Y - heightOffset;
+
+                return idealTarget;
             }
             
             private void TravelToSweetSpot(EnemyAIDrone enemy, PlayerDrone player, EnemyDroneSettings settings, double delta)
@@ -140,8 +192,8 @@ public partial class EnemyAILogic
                 // Move the enemy drone towards the ideal target, but keep looking at the player
                 var toPlayer = (playerPosition - enemy.GlobalPosition) with { Y = 0f };
 
-                OnMovingAlongPath(delta, targetSpeed, false, onFinalTargetReached: () => Input(new Input.PlayerDroneCloseEnough()));
-                SmoothlyRotate(enemy, toPlayer, settings.TurnSpeed, (float) delta);
+                ComputeVelocity(delta, targetSpeed, false, onFinalTargetReached: () => Input(new Input.PlayerDroneCloseEnough()));
+                ComputeSmoothRotation(enemy, toPlayer, settings.TurnSpeed, (float) delta);
             }
 
             /// <summary>
@@ -189,41 +241,6 @@ public partial class EnemyAILogic
                 // return playerPosition - toPlayer.Normalized() * targetDistance;
             }
 
-            private Vector3 CalculateDynamicPursuitTarget()
-            {
-                var settings = Get<EnemyDroneSettings>();
-                var enemyPosition = Get<EnemyAIDrone>().GlobalPosition;
-                var playerPosition = Get<Data>().LastPlayerSvoNode.Position;
-
-                var toPlayer = playerPosition - enemyPosition;
-                var toPlayerXZ = toPlayer with { Y = 0f };
-                // var horizontalDistance = toPlayerXZ.Length();
-                // if (horizontalDistance < 1.5f)
-                // {
-                //     // If the enemy is directly above or below the player,
-                //     // add a horizontal offset to force it to step out of the side
-                //     var sideStep = new Vector3(-toPlayer.Z, 0f, toPlayer.X).Normalized();
-                //     if (sideStep == Vector3.Zero) sideStep = Vector3.Forward;
-                //     
-                //     
-                // }
-
-                var distanceSweetSpot = settings.MinDistance + settings.MaxDistance * 0.5f;
-                // var distancePlayer = toPlayerXZ.Length();
-
-                // The target speed increases as the player gets farther away from the 'sweet spot' and closer to MaxDistance.
-                // Overshooting MaxDistance keeps the target speed at MaxSpeed.
-                // var percentage = Utils.PercentageCalculate(distanceSweetSpot, settings.MaxDistance, distancePlayer);
-                // percentage = Mathf.Clamp(percentage, 0f, 1f);
-                // var targetSpeed = Mathf.Lerp(0f, settings.MaxSpeed, percentage);
-
-                var direction = toPlayerXZ.Normalized();
-                var idealTarget = playerPosition - direction * distanceSweetSpot;
-                idealTarget = ApplyPreferredHeightOffset(idealTarget, enemyPosition, playerPosition, settings.PreferredHeightOffset);
-                DebugIdealTarget = idealTarget;
-                return idealTarget;
-            }
-
             public Transition On(in Input.Moved input)
             {
                 // Check if the enemy drone is at the end of the path
@@ -233,17 +250,51 @@ public partial class EnemyAILogic
                 var isEndOfPath = data.CurrentPathIndex == data.SvoPath.Length - 1;
                 
                 if (isEndOfPath && enemyVelocity.Length() <= stoppingSpeed)
-                {
-                    Output(new Output.VelocityComputed(Vector3.Zero));
                     return To<Stay>();
-                }
 
                 return ToSelf();
             }
 
-            public Transition On(in Input.PlayerDroneTooClose input) => To<Retreat>();
+            #region Debug Drawing
 
-            public Transition On(in Input.PlayerDroneCloseEnough input) => To<Stay>();
+            private void DebugDraw()
+            {
+                var data = Get<Data>();
+                var settings = Get<EnemyDroneSettings>();
+                var enemyPosition = Get<EnemyAIDrone>().GlobalPosition;
+                
+                DrawMinMaxDistance(enemyPosition, settings.MinDistance, settings.MaxDistance);
+                DrawIdealTarget();
+                DrawPathEnd(data);
+            }
+            
+            private void DrawMinMaxDistance(Vector3 position, float minDistance, float maxDistance)
+            {
+                DebugDraw3D.DrawCylinderAb(
+                    a: position + Vector3.Down * 0.25f,
+                    b: position + Vector3.Up * 0.25f,
+                    radius: minDistance,
+                    color: DebugMinDistanceColor);
+                DebugDraw3D.DrawCylinderAb(
+                    a: position + Vector3.Down * 0.1f,
+                    b: position + Vector3.Up * 0.1f,
+                    radius: maxDistance,
+                    color: DebugMaxDistanceColor);
+            }
+
+            private void DrawIdealTarget()
+            {
+                if (DebugIdealTarget is null) return; 
+                DebugDraw3D.DrawSphere((Vector3) DebugIdealTarget, color: DebugIdealTargetColor);
+            }
+
+            private void DrawPathEnd(Data data)
+            {
+                if (data.SvoPath is null || data.SvoPath.Length == 0) return;
+                DebugDraw3D.DrawSphere(data.SvoPath[^1], color: DebugPathEndColor);
+            }
+            
+            #endregion
             
         }
     }

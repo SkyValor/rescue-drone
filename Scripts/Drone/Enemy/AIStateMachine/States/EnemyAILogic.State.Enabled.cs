@@ -164,7 +164,7 @@ public partial class EnemyAILogic
                 var enemySvoPosition = data.EnemySvoNode.Position;
                 var playerSvoPosition = data.LastPlayerSvoNode.Position;
                 var distanceToPlayer = enemySvoPosition.DistanceTo(playerSvoPosition);
-
+                
             }
 
             // /// <summary>
@@ -198,9 +198,7 @@ public partial class EnemyAILogic
                 var world = Get<World3D>();
                 var enemy = Get<EnemyAIDrone>();
                 var pathfinder = Get<IPathfindSVO>();
-                DebugConsole.Print("Requesting a smart drone pathway.");
                 return pathfinder.RequestSmartDronePath(originPosition, targetPosition, world, enemy.DroneRadius, [enemy.GetRid()]);
-                // return pathfinder.CreatePath(originPosition, targetPosition, world, enemy.DroneRadius, [enemy.GetRid()]);
             }
 
             /// <summary>
@@ -214,7 +212,6 @@ public partial class EnemyAILogic
                 var world = Get<World3D>();
                 var enemy = Get<EnemyAIDrone>();
                 var pathfinder = Get<IPathfindSVO>();
-                DebugConsole.Print("Requesting a smart drone pathway up to position.");
 
                 var svo = Get<IGameRepo>().SVO.Value;
                 var minNodeSize = svo.MinNodeSize;
@@ -238,7 +235,8 @@ public partial class EnemyAILogic
                 return pathway;
             }
 
-            protected void OnMovingAlongPath(double delta, float targetSpeed, bool includeRotation = true, Action onFinalTargetReached = null)
+            protected void ComputeVelocity(double delta, float maxSpeed, bool includeRotation = true,
+                Action onFinalTargetReached = null)
             {
                 var data = Get<Data>();
                 var enemy = Get<EnemyAIDrone>();
@@ -290,7 +288,7 @@ public partial class EnemyAILogic
                     return;
                 }
 
-                ComputeMovementAlongPath(enemy, includeRotation, targetSpeed, (float) delta);
+                ComputeVelocityAlongPath(enemy, includeRotation, maxSpeed, (float) delta);
             }
 
             /// <summary>
@@ -301,7 +299,7 @@ public partial class EnemyAILogic
             /// both depend on the tightness of the curve. The enemy drone also slows down until a complete stop when nearing
             /// the end of the path.
             /// </summary>
-            private void ComputeMovementAlongPath(EnemyAIDrone enemy, bool includeRotation, float targetSpeed,
+            private void ComputeVelocityAlongPath(EnemyAIDrone enemy, bool includeRotation, float maxSpeed,
                 float deltaTime)
             {
                 var data = Get<Data>();
@@ -312,28 +310,24 @@ public partial class EnemyAILogic
 
                 var path = data.SvoPath;
                 var pathIndex = data.CurrentPathIndex;
-                var headingToFinalTarget = pathIndex == path.Length - 1;
+                var headingToFinalPoint = pathIndex == path.Length - 1;
 
-                var currentSpeed = enemy.Velocity.Length();
-                var desiredSpeed = headingToFinalTarget
-                    ? CalculateFinalTargetSpeed(path, enemy, settings, targetSpeed)
-                    : CalculateCurveSpeed(path, pathIndex, settings, enemy.GlobalPosition, targetSpeed);
-                var speedBleedingFactor = currentSpeed < desiredSpeed ? settings.Acceleration : settings.Deceleration;
-                data.CurrentTargetSpeed = Mathf.Lerp(data.CurrentTargetSpeed, desiredSpeed, speedBleedingFactor * deltaTime);
+                var targetSpeed = headingToFinalPoint
+                    ? CalculateTargetSpeedAtEnd(path, enemy, settings, maxSpeed)
+                    : CalculateTargetSpeedAtCurve(path, pathIndex, settings, enemy.GlobalPosition, maxSpeed);
 
                 var targetPosition = path[pathIndex];
                 var toTarget = targetPosition - enemy.GlobalPosition;
-                var direction = toTarget.Normalized();
 
                 if (includeRotation)
-                    SmoothlyRotate(enemy, toTarget with { Y = 0f }, settings.TurnSpeed, deltaTime);
+                    ComputeSmoothRotation(enemy, toTarget with { Y = 0f }, settings.TurnSpeed, deltaTime);
 
                 // Smoothly alter the current velocity towards the target speed and direction,
                 // and output the result.
 
                 var velocity = enemy.Velocity;
-                var targetVelocity = direction * data.CurrentTargetSpeed;
-                var velocityBleedingFactor = velocity.Length() < data.CurrentTargetSpeed
+                var targetVelocity = toTarget.Normalized() * targetSpeed;
+                var velocityBleedingFactor = velocity.Length() < targetSpeed
                     ? settings.Acceleration
                     : settings.Deceleration;
 
@@ -341,24 +335,10 @@ public partial class EnemyAILogic
                 Output(new Output.VelocityComputed(velocity));
             }
 
-            // private void ComputeMovementWithoutRotation(EnemyAIDrone enemy, Vector3 toDirection, float desiredSpeed, float deltaTime)
-            // {
-            //     var data = Get<Data>();
-            //     var settings = Get<EnemyDroneSettings>();
-            //
-            //     var speedBleedingFactor = desiredSpeed < data.CurrentTargetSpeed ? settings.Acceleration : settings.Deceleration;
-            //     data.CurrentTargetSpeed = Mathf.Lerp(data.CurrentTargetSpeed, desiredSpeed, speedBleedingFactor * deltaTime);
-            //
-            //     var velocity = enemy.Velocity;
-            //     var targetVelocity = toDirection.Normalized() * data.CurrentTargetSpeed;
-            //     velocity = velocity.Lerp(targetVelocity, settings.Deceleration * deltaTime);
-            //     Output(new Output.VelocityComputed(velocity));
-            // }
-            
             /// <summary>
             /// Compute the target rotation this drone should have when smoothly turning towards <c>toDirection</c>.
             /// </summary>
-            protected void SmoothlyRotate(EnemyAIDrone enemy, Vector3 toDirection, float turnSpeed, float deltaTime)
+            protected void ComputeSmoothRotation(EnemyAIDrone enemy, Vector3 toDirection, float turnSpeed, float deltaTime)
             {
                 if (toDirection == Vector3.Zero) return;
 
@@ -370,11 +350,12 @@ public partial class EnemyAILogic
             }
             
             /// <summary>
-            /// Calculate the target speed based on the distance to the final target of this pathway.
-            /// The distance required to come to a complete stop from velocity <c>v</c> with deceleration <c>a</c> is: <c>d = v^2 / 2a</c>
+            /// Calculate the target speed based on the distance to the last point of this pathway.
+            /// The distance required to come to a complete stop from velocity <c>v</c> with deceleration <c>a</c> is:
+            /// <c>d = v^2 / 2a</c>
             /// </summary>
-            private static float CalculateFinalTargetSpeed(Vector3[] path, EnemyAIDrone enemy, 
-                EnemyDroneSettings settings, float targetSpeed)
+            private static float CalculateTargetSpeedAtEnd(Vector3[] path, EnemyAIDrone enemy, 
+                EnemyDroneSettings settings, float maxSpeed)
             {
                 var finalTarget = path[^1];
                 var distanceToFinalTarget = enemy.GlobalPosition.DistanceTo(finalTarget);
@@ -388,10 +369,10 @@ public partial class EnemyAILogic
                     // Smoothly scale speed down from MaxSpeed to zero as distance approaches zero
                     var arrivalFactor = Mathf.Clamp(distanceToFinalTarget / arrivalZone, 0f, 1f);
                     var easeOutFactor = Mathf.SmoothStep(0f, 1f, arrivalFactor);
-                    return targetSpeed * easeOutFactor;
+                    return maxSpeed * easeOutFactor;
                 }
 
-                return targetSpeed;
+                return maxSpeed;
             }
 
             /// <summary>
@@ -399,19 +380,13 @@ public partial class EnemyAILogic
             /// then adjust the target speed accordingly. The target speed decreases from a combination of distance to said curve
             /// and how tight said curve is. If we are still not near the next curve, returns <c>maxSpeed</c> instead.
             /// </summary>
-            /// <param name="path"></param>
-            /// <param name="pathIndex"></param>
-            /// <param name="settings"></param>
-            /// <param name="currentPosition">current global position</param>
-            /// <param name="targetSpeed">the maximum allowed speed the drone can reach right now</param>
-            /// <returns></returns>
-            private static float CalculateCurveSpeed(Vector3[] path, int pathIndex, EnemyDroneSettings settings,
-                Vector3 currentPosition, float targetSpeed)
+            private static float CalculateTargetSpeedAtCurve(Vector3[] path, int pathIndex, EnemyDroneSettings settings,
+                Vector3 enemyPosition, float maxSpeed)
             {
                 // If pathIndex is zero, we make pointA to be where we are. And so, the first line (incomingDir) is the
                 // vector from where we are towards the actual first path point (path[0]).
                 
-                var pointA = pathIndex == 0 ? currentPosition : path[pathIndex - 1];
+                var pointA = pathIndex == 0 ? enemyPosition : path[pathIndex - 1];
                 var pointB = path[pathIndex];
                 var pointC = path[pathIndex + 1];
 
@@ -424,34 +399,28 @@ public partial class EnemyAILogic
 
                 var dot = incomingDir.Dot(outgoingDir);
                 var turnTightness = Mathf.Remap(dot, -1f, 1f, 0f, 1f);
-                var targetSpeedForTurn = Mathf.Lerp(targetSpeed * settings.MinTurnSpeedPercentage, targetSpeed, turnTightness);
+                var targetSpeedForTurn = Mathf.Lerp(maxSpeed * settings.MinTurnSpeedPercentage, maxSpeed, turnTightness);
 
                 // We now have the target speed the enemy drone should have at the point of transition from one pathway point
                 // to another. The actual speed is now dependent on how close we are to that position.
 
-                return CalculateSpeedNearTarget(currentPosition, pointB, targetSpeedForTurn, targetSpeed,
+                return CalculateSpeedNearPathwayPoint(enemyPosition, pointB, targetSpeedForTurn, maxSpeed,
                     settings.BreakingDistance);
             }
 
             /// <summary>
-            /// Calculate the speed as we approach the designated target. The returned value will be interpolated
-            /// between <c>speedAtTarget</c> and <c>startingSpeed</c>, depending on how close we are to the target.
+            /// Calculate the speed as we approach the target pathway point. The returned value will be interpolated
+            /// between <c>lowestSpeed</c> and <c>maxSpeed</c>, depending on how close or far we are from the target respectively.
             /// </summary>
-            /// <param name="current">current global position</param>
-            /// <param name="target">target global position</param>
-            /// <param name="startingSpeed">which speed is desired when we are on the target</param>
-            /// <param name="maxSpeed">which speed is desired before we reach the breaking distance</param>
-            /// <param name="breakingDistance">distance from the target at which we start lowering speed</param>
-            /// <returns></returns>
-            private static float CalculateSpeedNearTarget(Vector3 current, Vector3 target, float startingSpeed, 
+            private static float CalculateSpeedNearPathwayPoint(Vector3 enemyPosition, Vector3 pathwayPoint, float lowestSpeed, 
                 float maxSpeed, float breakingDistance)
             {
-                var distanceToDestination = current.DistanceTo(target);
-                if (distanceToDestination >= breakingDistance) 
+                var distanceToPoint = enemyPosition.DistanceTo(pathwayPoint);
+                if (distanceToPoint >= breakingDistance) 
                     return maxSpeed;
             
-                var t = Mathf.Clamp(distanceToDestination / breakingDistance, 0f, 1f);
-                return Mathf.Lerp(startingSpeed, maxSpeed, t);
+                var t = Mathf.Clamp(distanceToPoint / breakingDistance, 0f, 1f);
+                return Mathf.Lerp(lowestSpeed, maxSpeed, t);
             }
             
             #endregion
@@ -510,7 +479,7 @@ public partial class EnemyAILogic
                     }
                 }
 
-                SmoothlyRotate(Get<EnemyAIDrone>(), data.ScanDirection, scanSettings.RotationSpeed, deltaTime);
+                ComputeSmoothRotation(Get<EnemyAIDrone>(), data.ScanDirection, scanSettings.RotationSpeed, deltaTime);
                 return ToSelf();
             }
 

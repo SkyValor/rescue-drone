@@ -52,9 +52,8 @@ public partial class EnemyDroneSettings : Resource
     public float MinTurnSpeedPercentage = 0.25f;
     
     /// <summary>
-    /// Distance to register reaching a checkpoint, like for example a waypoint in
-    /// a circuit. This value is used during movement, so that the drone reacts to a curve
-    /// before reaching it.
+    /// Distance to register reaching a pathway point.
+    /// This value is used during movement, so that the drone reacts to a curve before reaching it.
     /// </summary>
     [Export(PropertyHint.Range, "0.1, 15, 0.01")]
     public float CheckpointRadius = 2f;
@@ -77,6 +76,26 @@ public partial class EnemyDroneSettings : Resource
     /// </summary>
     [Export(PropertyHint.Range, "0.1, 300, 0.1")]
     public float MaxDistance = 7f;
+
+    /// <summary>
+    /// The ideal distance between <see cref="MinDistance"/> and <see cref="MaxDistance"/>.
+    /// </summary>
+    public float SweetSpot
+    {
+        get
+        {
+            sweetSpot ??= (MinDistance + MaxDistance) * 0.5f;
+            return sweetSpot.Value;
+        }
+    }
+
+    private float? sweetSpot;
+
+    /// <summary>
+    /// Distance threshold for the player to be considered directly above or below the enemy drone.
+    /// This distance is matched against the actual horizontal distance (XZ-axis) to the player.
+    /// </summary>
+    public float StackingDistance = 2.75f;
     
     /// <summary>
     /// How far ahead in time to look when cutting off the player drone's movement while in
@@ -89,7 +108,7 @@ public partial class EnemyDroneSettings : Resource
     /// Distance threshold to trigger a direct smash attack against the player drone.
     /// </summary>
     [Export(PropertyHint.Range, "0.1, 300, 0.1")]
-    public float RammingTriggerDistance = 5f;
+    public float RamTriggerDistance = 8f;
 
     /// <summary>
     /// The drone's max speed when in ramming phase. This value overrides the standard one during the phase.

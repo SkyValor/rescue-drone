@@ -7,65 +7,20 @@ public partial class EnemyAILogic
 {
     public partial record State
     {
-        /// <summary>
-        /// This superstate continuously checks the distance from the enemy drone and the player drone.
-        /// It sends input to this state machine according to the result of said distance. Child nodes will
-        /// react to the distance changing.
-        ///
-        /// When the player drone is not detected, the state is changed to <see cref="State.Fetch"/>. 
-        /// </summary>
         [Meta]
         public partial record Chase : Enabled, IGet<Input.PlayerLost>
         {
-            public Vector3 PlayerInitialDetectionPosition { get; set; }
-            private PlayerDistanceType playerDistance = PlayerDistanceType.CloseEnough;
-
             private Vector3 lastPlayerPosition;
             private Vector3 calculatedPlayerVelocity;
             
-            private float currentTargetSpeed;
-            private float currentAcceleration;
-
             public override Transition On(in Input.PhysicsTick input)
             {
                 base.On(input);
-                // DrawPlayerDetectionLine(true);
-                // ----
-                var settings = Get<EnemyDroneSettings>();
-                var enemyPosition = Get<EnemyAIDrone>().GlobalPosition;
-                var playerPosition = Get<IGameRepo>().PlayerDrone.Value.GlobalPosition;
-                
-                var targetPosition = GetAggressiveTarget((float) input.Delta);
-                
-                // Check if we are currently in an aggressive state (Ramming or Interception)
-                var currentDistance = enemyPosition.DistanceTo(playerPosition);
-                var isAggressive = currentDistance < settings.RammingTriggerDistance || calculatedPlayerVelocity.Length() > 3;
-                if (isAggressive)
-                {
-                    // Override speed limit to max out aggression during impacts and cutoffs
-                    currentTargetSpeed = settings.MaxSpeed * 1.15f;
-                    currentAcceleration = settings.Acceleration * 1.45f;
-                }
-                else
-                {
-                    // Using standard adaptive proportional speed for sweet spot tracking
-                    currentTargetSpeed = CalculateAdaptiveSpeed();
-                    currentAcceleration = settings.Acceleration;
-                }
-                
-                // playerDistance = SvoDistanceToPlayer();
-                // var idealTarget = CalculateDynamicPursuitTarget();
-                
-                // var playerDrone = Get<Data>().DetectedPlayer;
-                // if (playerDrone is not null)
-                // {
-                //     lastKnownPlayerPosition = playerDrone.GlobalPosition;
-                //     TrackPlayerByDistance(playerDrone.GlobalPosition);
-                // }
-                // else Input(new Input.PlayerLost());
-
+                DrawPlayerDetectionLine(true);
                 return ToSelf();
             }
+
+            public Transition On(in Input.PlayerLost input) => To<Fetch>();
 
             public Vector3 GetAggressiveTarget(float deltaTime)
             {
@@ -99,7 +54,7 @@ public partial class EnemyAILogic
                 
                 // --- Priority 2: RAMMING / IMPACT ATTACK (Stacking Distance) ---
                 // If the player is too close or trying to close in, ram them!
-                if (currentDistanceToPlayer < settings.RammingTriggerDistance)
+                if (currentDistanceToPlayer < settings.RamTriggerDistance)
                 {
                     // If we are below the player, charge up into them.
                     // Otherwise, dive-bomb down.
@@ -240,27 +195,6 @@ public partial class EnemyAILogic
                     }
                 }
             }
-
-            private static int HeightDifference(Vector3 enemySvoPosition, Vector3 playerSvoPosition)
-            {
-                if (enemySvoPosition.IsEqualApprox(playerSvoPosition)) return 0;
-                if (enemySvoPosition < playerSvoPosition) return -1;
-                return 1;
-            }
-
-            protected static Vector3 ApplyPreferredHeightOffset(Vector3 idealTarget, Vector3 enemyPosition,
-                Vector3 playerPosition, float heightOffset)
-            {
-                if (enemyPosition.Y > playerPosition.Y)
-                    idealTarget.Y = playerPosition.Y + heightOffset;
-                if (enemyPosition.Y < playerPosition.Y)
-                    idealTarget.Y = playerPosition.Y - heightOffset;
-
-                return idealTarget;
-            }
-
-            public Transition On(in Input.PlayerLost input) => To<Fetch>()
-                .With(state => ((Fetch) state).LastKnownPlayerPosition = lastKnownPlayerPosition);
             
         }
     }

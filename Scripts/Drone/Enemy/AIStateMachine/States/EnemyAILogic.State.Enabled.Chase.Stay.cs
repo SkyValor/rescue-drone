@@ -10,12 +10,11 @@ public partial class EnemyAILogic
     {
         /// <summary>
         /// The enemy drone maintains this position while looking at the player drone.
-        /// 
-        /// If the player drone gets too close, the state is changed to <see cref="State.Retreat"/>.
-        /// Otherwise, if the player drone gets farther away, the state changes to <see cref="State.Pursuit"/>.
+        /// If the player drone moves away beyond an ideal distance, we jump to the
+        /// <see cref="State.Pursuit"/> state.
         /// </summary>
         [Meta]
-        public partial record Stay : Chase, IGet<Input.PlayerDroneTooClose>, IGet<Input.PlayerDroneTooFar>
+        public partial record Stay : Chase
         {
             public Stay()
             {
@@ -31,30 +30,22 @@ public partial class EnemyAILogic
                 var settings = Get<EnemyDroneSettings>();
                 var playerPosition = Get<Data>().LastPlayerSvoNode.Position;
                 var toPlayer = enemy.GlobalPosition.DirectionTo(playerPosition) with { Y = 0f };
+
+                if (PlayerNotInIdealDistance(Get<Data>(), Get<EnemyDroneSettings>()))
+                    return To<Pursuit>();
                 
-                TrackPlayerOutOfBounds(enemy.GlobalPosition, playerPosition, settings);
-                SmoothlyRotate(enemy, toPlayer, settings.TurnSpeed, (float) input.Delta);
+                ComputeSmoothRotation(enemy, toPlayer, settings.TurnSpeed, (float) input.Delta);
                 return ToSelf();
             }
-            
-            // TODO: Finish the waypoint depth auto-subdivide
-            
-            // TODO: Track player out of bounds based on distance to sweet spot's voxel node rather than pure numbers
 
-            private void TrackPlayerOutOfBounds(Vector3 enemyPosition, Vector3 playerPosition, EnemyDroneSettings settings)
+            private static bool PlayerNotInIdealDistance(Data data, EnemyDroneSettings settings)
             {
-                var sweetSpot = (settings.MinDistance + settings.MaxDistance) * 0.5f;
-                var distance = enemyPosition.DistanceTo(playerPosition);
-
-                var errorAmount = distance - sweetSpot;
-                if (errorAmount > 1f) Input(new Input.PlayerDroneTooFar());
-                if (errorAmount < -0.75f) Input(new Input.PlayerDroneTooClose());
+                var enemySvoPosition = data.EnemySvoNode.Position;
+                var playerSvoPosition = data.LastPlayerSvoNode.Position;
+                var distanceToPlayer = enemySvoPosition.DistanceTo(playerSvoPosition);
+                return distanceToPlayer < settings.MinDistance || distanceToPlayer > settings.MaxDistance;
             }
 
-            public Transition On(in Input.PlayerDroneTooClose input) => To<Retreat>();
-
-            public Transition On(in Input.PlayerDroneTooFar input) => To<Pursuit>();
-            
         }
     }
 }

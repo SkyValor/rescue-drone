@@ -8,7 +8,7 @@ public partial class EnemyAILogic
     [Meta, Id("enemy_ai_logic_data")]
     public partial record Data
     {
-        public float CurrentTargetSpeed { get; set; }
+        // public float CurrentTargetSpeed { get; set; }
         
         public float CurrentMaxSpeed { get; set; }
         

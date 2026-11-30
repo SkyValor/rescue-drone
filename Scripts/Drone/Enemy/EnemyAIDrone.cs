@@ -37,6 +37,8 @@ public partial class EnemyAIDrone : CharacterBody3D, IFlyingDrone, IProvide<IDro
 
 	public void OnEnterTree()
 	{
+		RamAreaCollider.BodyEntered += OnRamCollision;
+		
 		SetPhysicsProcess(false);
 	}
 
@@ -56,6 +58,8 @@ public partial class EnemyAIDrone : CharacterBody3D, IFlyingDrone, IProvide<IDro
 	
 	public void OnExitTree()
 	{
+		RamAreaCollider.BodyEntered -= OnRamCollision;
+		
 		AIStateBinding.Dispose();
 	}
 
@@ -95,27 +99,30 @@ public partial class EnemyAIDrone : CharacterBody3D, IFlyingDrone, IProvide<IDro
 			{
 				var playerDrone = GameRepo.PlayerDrone.Value;
 				if (playerDrone is null) return;
-				
+
 				RamAreaCollider.Monitoring = output.IsEnabled;
 				if (output.IsEnabled)
 					AddCollisionExceptionWith(playerDrone);
 				else
 					RemoveCollisionExceptionWith(playerDrone);
 			})
-			.Handle((in EnemyAILogic.Output.RammedIntoPlayer output) =>
-			{
-				// TODO:
-				// We rammed against player.
-				// Send ram force to player drone.
-				// Play impact VFX and SFX.
-			});
-		AIStateBinding.When<EnemyAILogic.State.Ramming>(_ =>
-		{
-			
-		});
+			.When<EnemyAILogic.State.Ramming>(_ => { });
 		
 		AIStateMachine.Start();
 		SetPhysicsProcess(true);
+	}
+
+	private void OnRamCollision(Node3D other)
+	{
+		if (other is PlayerDrone)
+		{
+			// TODO:
+			// We rammed against player.
+			// Send ram force to player drone.
+			// Play impact VFX and SFX.
+			
+			AIStateMachine?.Input(new EnemyAILogic.Input.RammedIntoPlayer());
+		}
 	}
 
 }

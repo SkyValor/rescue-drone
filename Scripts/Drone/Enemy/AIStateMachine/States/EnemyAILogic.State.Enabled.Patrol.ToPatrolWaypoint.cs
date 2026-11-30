@@ -103,7 +103,7 @@ public partial class EnemyAILogic
             public override Transition On(in Input.PhysicsTick input)
             {
                 base.On(input);
-                OnMovingAlongPath(input.Delta, Get<EnemyDroneSettings>().MaxSpeed, onFinalTargetReached: () => Input(new Input.StartScanning()));
+                ComputeVelocity(input.Delta, Get<EnemyDroneSettings>().MaxSpeed, onFinalTargetReached: () => Input(new Input.StartScanning()));
                 return ToSelf();
             }
 

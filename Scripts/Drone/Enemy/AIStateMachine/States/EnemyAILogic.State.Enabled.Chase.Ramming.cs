@@ -9,7 +9,7 @@ public partial class EnemyAILogic
     public partial record State
     {
         [Meta]
-        public partial record Ramming : Chase, IGet<Input.TriggerRamRecoil>
+        public partial record Ramming : Chase, IGet<Input.RammedIntoPlayer>, IGet<Input.TriggerRamRecoil>
         {
             private VoxelNode targetVoxel;
             private float lastFrameDistance = -1f;
@@ -117,7 +117,7 @@ public partial class EnemyAILogic
             {
                 var enemy = Get<EnemyAIDrone>();
                 var toTarget = player.GlobalPosition - enemy.GlobalPosition;
-                SmoothlyRotate(enemy, toTarget, Get<EnemyDroneSettings>().TurnSpeed, deltaTime);
+                ComputeSmoothRotation(enemy, toTarget, Get<EnemyDroneSettings>().TurnSpeed, deltaTime);
 
                 // Let's assume we can get to the target voxel (the player's) directly
                 var velocity = enemy.Velocity;
@@ -126,6 +126,14 @@ public partial class EnemyAILogic
                 velocity = velocity.Lerp(targetVelocity, data.CurrentAcceleration * deltaTime);
                 Output(new Output.VelocityComputed(velocity));
             }
+
+            public Transition On(in Input.RammedIntoPlayer input)
+            {
+                Get<Data>().RamDirection = Get<EnemyAIDrone>().Velocity;
+                return To<RamRecoil>();
+            }
+            
+            // TODO: Do we need the lower part
 
             public Transition On(in Input.TriggerRamRecoil input)
             {
