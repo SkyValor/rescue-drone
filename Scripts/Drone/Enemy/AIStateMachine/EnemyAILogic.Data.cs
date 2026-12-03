@@ -42,6 +42,8 @@ public partial class EnemyAILogic
         /// </summary>
         public bool PlayerDetected { get; set; }
         
+        public PlayerDrone PlayerDrone { get; set; }
+        
         /// <summary>
         /// The player's last known position in the A* graph. This relates to the sparse voxel octree
         /// and to which voxel node the player was currently sitting on.

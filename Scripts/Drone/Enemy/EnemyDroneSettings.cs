@@ -91,6 +91,12 @@ public partial class EnemyDroneSettings : Resource
 
     private float? sweetSpot;
 
+    public float PredictionTime = 0.6f;
+
+    public float MimicWeight = 0.95f; // How strongly movement mirrors player direction (0.0 to 1.0)
+
+    public float EvasionLookAhead = 4f; // Distance ahead to check for obstacles
+    
     /// <summary>
     /// Distance threshold for the player to be considered directly above or below the enemy drone.
     /// This distance is matched against the actual horizontal distance (XZ-axis) to the player.

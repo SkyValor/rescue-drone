@@ -10,6 +10,8 @@ public partial class EnemyAILogic
     {
         protected enum PlayerDistanceType { CloseEnough = 0, TooFar = 1, TooClose = -1 }
         
+        protected enum RepathReason { PlayerUnderMinDistance, PlayerOverMaxDistance, PlayerOverThreshold }
+        
         /// <summary>
         /// A superstate that represents the drone being enabled and alive.
         /// It holds shared methods that are used by multiple child states with common behavior.
@@ -56,9 +58,11 @@ public partial class EnemyAILogic
             private void OnDroneSighted(IFlyingDrone drone)
             {
                 if (drone is not PlayerDrone player) return;
-                
+
+                var data = Get<Data>();
+                data.PlayerDrone = player;
+                data.PlayerDetected = true;
                 UpdatePlayerPosition(player);
-                Get<Data>().PlayerDetected = true;
                 Input(new Input.PlayerDetected(player));
             }
 
@@ -72,7 +76,9 @@ public partial class EnemyAILogic
                 var inVicinity = Get<ProximitySensor>().DronesInProximity.Contains(player);
                 if (inVicinity) return;
 
-                Get<Data>().PlayerDetected = false;
+                var data = Get<Data>();
+                data.PlayerDrone = null;
+                data.PlayerDetected = false;
                 Input(new Input.PlayerLost());
             }
 
@@ -80,8 +86,10 @@ public partial class EnemyAILogic
             {
                 if (drone is not PlayerDrone player) return;
                 
+                var data = Get<Data>();
+                data.PlayerDrone = player;
+                data.PlayerDetected = true;
                 UpdatePlayerPosition(player);
-                Get<Data>().PlayerDetected = true;
                 Input(new Input.PlayerDetected(player));
             }
 
@@ -95,7 +103,9 @@ public partial class EnemyAILogic
                 var onSight = Get<SightSensorCone3D>().DronesOnSight.Contains(player);
                 if (onSight) return;
 
-                Get<Data>().PlayerDetected = false;
+                var data = Get<Data>();
+                data.PlayerDrone = null;
+                data.PlayerDetected = false;
                 Input(new Input.PlayerLost());
             }
 
@@ -155,37 +165,31 @@ public partial class EnemyAILogic
                 };
             }
 
-            protected PlayerDistanceType SvoDistanceToPlayer()
+            protected void DoRepath(RepathReason reason)
             {
-                var data = Get<Data>();
-                var settings = Get<EnemyDroneSettings>();
-                
-                var sweetSpot = (settings.MinDistance + settings.MaxDistance) * 0.5f;
-                var enemySvoPosition = data.EnemySvoNode.Position;
-                var playerSvoPosition = data.LastPlayerSvoNode.Position;
-                var distanceToPlayer = enemySvoPosition.DistanceTo(playerSvoPosition);
-                
+                switch (reason)
+                {
+                    case RepathReason.PlayerOverThreshold:
+                        break;
+                    case RepathReason.PlayerOverMaxDistance:
+                        OnPlayerOverMaxDistance();
+                        break;
+                    case RepathReason.PlayerUnderMinDistance:
+                        break;
+                }
             }
 
-            // /// <summary>
-            // /// Return a <see cref="Transition"/> to change the state into one of <see cref="State.Chase"/>
-            // /// child states. The returned state will be chosen based on the current distance
-            // /// to the player drone.
-            // ///
-            // /// This method should only be called when the player drone is firstly detected during
-            // /// a state in which it's not being tracked.
-            // /// </summary>
-            // protected Transition ToChaseBasedOnDistance(Vector3 playerPosition)
-            // {
-            //     var distanceType = CheckDistanceToPlayer(playerPosition);
-            //     return distanceType switch
-            //     {
-            //         PlayerDistanceType.CloseEnough => To<Stay>(),
-            //         PlayerDistanceType.TooClose    => To<Retreat>(),
-            //         PlayerDistanceType.TooFar      => To<Pursuit>(),
-            //         _                              => throw new ArgumentOutOfRangeException()
-            //     };
-            // }
+            private void OnPlayerOverMaxDistance()
+            {
+                var player = Get<IGameRepo>().PlayerDrone.Value;
+                var playerDirection = player.Velocity.Normalized();
+
+                var enemy = Get<EnemyAIDrone>();
+                var enemyDirection = enemy.Velocity.Normalized();
+                var enemySpeed = enemy.Velocity.Length();
+                
+                
+            }
 
             #region Traversal methods
 

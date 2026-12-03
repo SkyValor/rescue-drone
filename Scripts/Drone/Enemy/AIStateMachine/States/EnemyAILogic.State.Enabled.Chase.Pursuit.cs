@@ -24,10 +24,54 @@ public partial class EnemyAILogic
             private readonly Color DebugPathEndColor = new(Colors.Purple, 0.4f);
             private Vector3? DebugIdealTarget;
             
+            private Vector3 previousPlayerPosition;
+            private Vector3 estimatedPlayerVelocity;
+            private bool hasPlayerSample;
+            
             public Pursuit()
             {
-                OnAttach(() => DebugConsole.Print("OnAttach state Pursuit"));
+                OnAttach(() =>
+                {
+                    DebugConsole.Print("OnAttach state Pursuit");
+                    estimatedPlayerVelocity = Vector3.Zero;
+                    hasPlayerSample = false;
+                });
             }
+
+            // public override Transition On(in Input.PhysicsTick input)
+            // {
+            //     base.On(input);
+            //
+            //     var data = Get<Data>();
+            //     var enemy = Get<EnemyAIDrone>();
+            //     var player = Get<IGameRepo>().PlayerDrone.Value;
+            //     var settings = Get<EnemyDroneSettings>();
+            //
+            //     DebugDraw();
+            //
+            //     var enemySvoPosition = data.EnemySvoNode.Position;
+            //     var playerSvoPosition = data.LastPlayerSvoNode.Position;
+            //     
+            //     var toPlayer = playerSvoPosition - enemySvoPosition;
+            //     var toPlayerHorizontal = toPlayer with { Y = 0f };
+            //     if (PlayerInStackingDistance(toPlayerHorizontal.Length(), settings.StackingDistance))
+            //         return To<Ramming>();
+            //     
+            //     if (PathwayIsEmpty(data.SvoPath) || PlayerPassedThreshold(player, data, settings))
+            //     {
+            //         var idealTarget = GetIdealTarget(enemySvoPosition, playerSvoPosition, toPlayerHorizontal);
+            //         RequestRepath(idealTarget, enemy, player);
+            //     }
+            //     if (PathwayIsEmpty(data.SvoPath))
+            //     {
+            //         // Cannot proceed as there is no path to follow
+            //         return ToSelf();
+            //     }
+            //
+            //     ComputeVelocity(input.Delta, settings.MaxSpeed, false);
+            //     ComputeSmoothRotation(enemy, toPlayerHorizontal, settings.TurnSpeed, (float) input.Delta);
+            //     return ToSelf();
+            // }
 
             public override Transition On(in Input.PhysicsTick input)
             {
@@ -35,35 +79,40 @@ public partial class EnemyAILogic
 
                 var data = Get<Data>();
                 var enemy = Get<EnemyAIDrone>();
-                var player = Get<IGameRepo>().PlayerDrone.Value;
                 var settings = Get<EnemyDroneSettings>();
 
-                DebugDraw();
-
-                var enemySvoPosition = data.EnemySvoNode.Position;
-                var playerSvoPosition = data.LastPlayerSvoNode.Position;
-                
-                var toPlayer = playerSvoPosition - enemySvoPosition;
-                var toPlayerHorizontal = toPlayer with { Y = 0f };
-                if (PlayerInStackingDistance(toPlayerHorizontal.Length(), settings.StackingDistance))
-                    return To<Ramming>();
-                
-                if (PathwayIsEmpty(data.SvoPath) || PlayerPassedThreshold(player, data, settings))
+                // We do nothing in the first frame; we will have an estimate in the next one
+                if (!hasPlayerSample)
                 {
-                    var idealTarget = GetIdealTarget(enemySvoPosition, playerSvoPosition, toPlayerHorizontal);
-                    RequestRepath(idealTarget, enemy, player);
-                }
-                if (PathwayIsEmpty(data.SvoPath))
-                {
-                    // Cannot proceed as there is no path to follow
+                    previousPlayerPosition = Get<Data>().PlayerDrone.GlobalPosition;
+                    hasPlayerSample = true;
                     return ToSelf();
                 }
+                
+                var deltaTime = (float) input.Delta;
+                var playerPosition = Get<Data>().PlayerDrone.GlobalPosition;
+                var moveDirection = GetPursuitDesiredDirection(playerPosition, enemy, deltaTime);
+                var distanceToPlayer = data.EnemySvoNode.Position.DistanceTo(data.LastPlayerSvoNode.Position);
+                
+                // Scale speed slightly by how far past MaxDistance the player is
+                var excessDistance = Mathf.Max(0f, distanceToPlayer - settings.MaxDistance);
+                var pursuitSpeedFactor = Mathf.Clamp(0.75f + excessDistance / settings.MaxDistance * 0.25f, 0.75f, 1f);
+                var targetSpeed = settings.MaxSpeed * pursuitSpeedFactor;
+                
+                var desiredVelocity = moveDirection * targetSpeed;
+                var velocity = enemy.Velocity;
+                velocity = velocity.Lerp(desiredVelocity, data.CurrentAcceleration * deltaTime);
+                Output(new Output.VelocityComputed(velocity));
 
-                ComputeVelocity(input.Delta, settings.MaxSpeed, false);
-                ComputeSmoothRotation(enemy, toPlayerHorizontal, settings.TurnSpeed, (float) input.Delta);
+                // ComputeVelocity(input.Delta, targetSpeed, false);
+                
+                if (moveDirection != Vector3.Zero)
+                    ComputeSmoothRotation(enemy, moveDirection, settings.TurnSpeed, deltaTime);
+
                 return ToSelf();
             }
 
+            #region Pursuit Helper
             private static bool PlayerInStackingDistance(float horizontalDistance, float stackingDistance)
             {
                 return horizontalDistance <= stackingDistance;
@@ -79,7 +128,7 @@ public partial class EnemyAILogic
                 var playerPosition = player.GlobalPosition;
                 return playerPosition.DistanceTo(data.LastRepathPosition) >= settings.RepathThreshold;
             }
-
+            
             /// <summary>
             /// Calculate and return the ideal position in world space where the enemy drone should be relative to
             /// the player drone. The ideal target will only take in consideration the horizontal distance (XZ-axis)
@@ -120,10 +169,161 @@ public partial class EnemyAILogic
                 data.CurrentPathIndex = path.Length == 1 ? 0 : 1;
                 data.LastRepathPosition = player.GlobalPosition;
             }
-
+            
             public Transition On(in Input.TriggerRam input)
             {
                 return To<Ramming>();
+            }
+            #endregion
+            
+            private void UpdatePlayerVelocityEstimate(Vector3 playerPosition, float deltaTime)
+            {
+                if (deltaTime > 0f)
+                {
+                    var instantVelocity = (playerPosition - previousPlayerPosition) / deltaTime;
+                    estimatedPlayerVelocity = estimatedPlayerVelocity.Lerp(instantVelocity, 10f * deltaTime);
+                }
+
+                previousPlayerPosition = playerPosition;
+            }
+
+            private Vector3 GetPursuitDesiredDirection(Vector3 playerPosition, EnemyAIDrone enemy, float deltaTime)
+            {
+                UpdatePlayerVelocityEstimate(playerPosition, deltaTime);
+                var settings = Get<EnemyDroneSettings>();
+                var enemyPosition = enemy.GlobalPosition;
+                var pursuitTarget = GetPursuitTarget(playerPosition, enemy, settings);
+                var pursuitTargetVoxel = GetTargetVoxel(pursuitTarget);
+                if (pursuitTargetVoxel is null || pursuitTargetVoxel.IsOccupied)
+                {
+                    // We cannot reach the pursuit target voxel
+                }
+                
+                // Vector toward the SweetSpot pursuit target
+                var enemySvoNode = Get<Data>().EnemySvoNode;
+                var minNodeSize = Get<IGameRepo>().SVO.Value.MinNodeSize;
+                var toTargetDirection = DirectionToPursuitTarget(pursuitTargetVoxel, enemySvoNode, minNodeSize);
+                
+                // Blend in player's direction vector to mimic movement when player is moving
+                var desiredDirection = toTargetDirection;
+                if (estimatedPlayerVelocity.Length() > 0.5f && settings.MimicWeight > 0f)
+                {
+                    var playerDirection = estimatedPlayerVelocity.Normalized();
+                    desiredDirection = toTargetDirection.Lerp(playerDirection, settings.MimicWeight).Normalized();
+                }
+                
+                // Check for potential collision and evade if blocked
+                return ResolvePursuitEvasion(enemy, settings, desiredDirection, toTargetDirection);
+            }
+
+            private Vector3 GetPursuitTarget(Vector3 playerPosition, EnemyAIDrone enemy, EnemyDroneSettings settings)
+            {
+                var expectedPlayerPosition = playerPosition + estimatedPlayerVelocity * settings.PredictionTime;
+                var toEnemyDirection = (enemy.GlobalPosition - playerPosition).Normalized();
+                return expectedPlayerPosition + toEnemyDirection * settings.SweetSpot;
+            }
+
+            private VoxelNode GetTargetVoxel(Vector3 pursuitTarget)
+            {
+                var svo = Get<IGameRepo>().SVO.Value;
+                return svo.GetNodeAtPositionPrecise(pursuitTarget);
+            }
+
+            private static Vector3 DirectionToPursuitTarget(VoxelNode pursuitTarget, VoxelNode enemySvoNode, float minNodeSize)
+            {
+                var pursuitSvoPosition = pursuitTarget.Position;
+                var enemySvoPosition = enemySvoNode.Position;
+                var toPursuitTarget = pursuitSvoPosition - enemySvoPosition;
+                return toPursuitTarget.Length() >= minNodeSize
+                    ? toPursuitTarget.Normalized()
+                    : Vector3.Zero;
+            }
+
+            private Vector3 ResolvePursuitEvasion(EnemyAIDrone enemy, EnemyDroneSettings settings, Vector3 desiredDirection,
+                Vector3 approachDirection)
+            {
+                if (desiredDirection == Vector3.Zero)
+                    return Vector3.Zero;
+
+                var enemyPosition = enemy.GlobalPosition;
+                var probeEnd = enemyPosition + desiredDirection * settings.EvasionLookAhead;
+                if (IsPursuitSegmentClear(enemyPosition, probeEnd, enemy.DroneRadius))
+                {
+                    return desiredDirection;
+                }
+                
+                // Candidate yaw/pitch angles to steer around obstacles while keeping pursuit momentum
+                float[] yawAngles = [0.45f, -0.45f, 0.9f, -0.9f, 1.4f, -1.4f];
+                float[] pitchAngles = [0.0f, 0.35f, -0.35f];
+                var bestEvadeDirection = Vector3.Zero;
+                var bestScore = -999f;
+
+                foreach (var pitch in pitchAngles)
+                {
+                    var pitchAxis = desiredDirection.Cross(Vector3.Up);
+                    if (pitchAxis.LengthSquared() < 0.001f)
+                        pitchAxis = Vector3.Right;
+                    
+                    pitchAxis = pitchAxis.Normalized();
+
+                    foreach (var yaw in yawAngles)
+                    {
+                        var candidate = desiredDirection
+                            .Rotated(Vector3.Up, yaw)
+                            .Rotated(pitchAxis, pitch)
+                            .Normalized();
+                        
+                        var candidateEnd = enemyPosition + candidate * settings.EvasionLookAhead;
+                        if (!IsPursuitSegmentClear(enemyPosition, candidateEnd, enemy.DroneRadius))
+                            continue;
+                        
+                        // Favor directions aligned with both desired mimic travel and approaching the target
+                        var score = candidate.Dot(desiredDirection) + 0.5f * candidate.Dot(approachDirection);
+                        if (score > bestScore)
+                        {
+                            bestScore = score;
+                            bestEvadeDirection = candidate;
+                        }
+                    }
+                }
+                
+                if (bestEvadeDirection != Vector3.Zero)
+                    return bestEvadeDirection;
+                
+                // Last-resort vertical step if horizontal/angled lanes are blocked
+                if (IsPursuitSegmentClear(enemyPosition, enemyPosition + Vector3.Up * settings.EvasionLookAhead, enemy.DroneRadius))
+                    return Vector3.Up;
+
+                if (IsPursuitSegmentClear(enemyPosition, enemyPosition + Vector3.Down * settings.EvasionLookAhead, enemy.DroneRadius))
+                    return Vector3.Down;
+
+                return Vector3.Zero;
+            }
+
+            private bool IsPursuitSegmentClear(Vector3 start, Vector3 end, float radius)
+            {
+                // Fast SVO check first
+                var svo = Get<IGameRepo>().SVO.Value;
+                if (svo is not null)
+                {
+                    var leaf = svo.GetNodeAtPositionPrecise(end);
+                    if (leaf is null || leaf.IsOccupied) return false;
+                }
+                
+                // Accurate physics sphere cast for complex StaticBody3D geometry
+                var spaceState = Get<World3D>().DirectSpaceState;
+                if (spaceState is null) return true;
+
+                var query = new PhysicsShapeQueryParameters3D();
+                var sphere = new SphereShape3D { Radius = radius };
+                query.Shape = sphere;
+                query.Transform = new Transform3D(Basis.Identity, start);
+                query.CollisionMask = (1 << 4 - 1) | (1 << 8 - 1);
+                query.Motion = end - start;
+
+                var result = spaceState.CastMotion(query);
+                var safeFraction = result[0];
+                return safeFraction >= 1f;
             }
             
             private Vector3 CalculateDynamicPursuitTarget()
