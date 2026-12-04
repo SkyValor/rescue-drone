@@ -31,7 +31,6 @@ metadata/_custom_type_script = "uid://c31enkx87j30n"
 
 [sub_resource type="Resource" id="Resource_31ski"]
 script = ExtResource("2_v1mr3")
-StoppingSpeed = 0.2
 MinDistance = 18.0
 MaxDistance = 30.0
 PatrolScanSettings = SubResource("Resource_dn2e1")
@@ -40,7 +39,7 @@ IdleWaitTime = 3.15
 metadata/_custom_type_script = "uid://dmtctnnx3xkpl"
 
 [sub_resource type="SphereShape3D" id="SphereShape3D_qfwpt"]
-radius = 1.0232079
+radius = 1.025
 
 [sub_resource type="SphereShape3D" id="SphereShape3D_n7gd0"]
 radius = 10.0
@@ -58,6 +57,9 @@ radius = 1.0
 
 [sub_resource type="SphereShape3D" id="SphereShape3D_r1yhu"]
 radius = 8.0
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_u2yhw"]
+radius = 1.025
 
 [node name="EnemyDrone" type="CharacterBody3D" unique_id=1527454022]
 collision_layer = 2
@@ -79,13 +81,12 @@ script = ExtResource("6_n7gd0")
 Range = 40.0
 Angle = 45.0
 
-[node name="VisionCone3D" type="Area3D" parent="SightSensor" unique_id=1131965175 node_paths=PackedStringArray("vision_test_ignore_bodies")]
+[node name="VisionCone3D" type="Area3D" parent="SightSensor" unique_id=1131965175]
 collision_layer = 0
 monitorable = false
 script = ExtResource("5_n7gd0")
 range = 40.0
 debug_draw = true
-vision_test_ignore_bodies = [NodePath("../..")]
 vision_test_max_body_count = 5
 collision_layer_ = 0
 collision_environment_mask = 136
@@ -125,3 +126,10 @@ disabled = true
 [node name="RamTriggerDistance" type="CollisionShape3D" parent="." unique_id=363026689]
 shape = SubResource("SphereShape3D_r1yhu")
 debug_color = Color(0.14886999, 0.5389082, 0.9307557, 0.41960785)
+
+[node name="ShapeCast3D" type="ShapeCast3D" parent="." unique_id=1915677939]
+enabled = false
+shape = SubResource("SphereShape3D_u2yhw")
+exclude_parent = false
+max_results = 2
+collision_mask = 136

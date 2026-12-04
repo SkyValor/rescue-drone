@@ -49,6 +49,7 @@ RescueDrone_EnemyAILogic_State_ToPatrolWaypoint --> RescueDrone_EnemyAILogic_Sta
 RescueDrone_EnemyAILogic_State_Enabled : ComputeSmoothRotation() → RotationComputed
 RescueDrone_EnemyAILogic_State_Enabled : ComputeVelocity() → VelocityComputed
 RescueDrone_EnemyAILogic_State_Enabled : ComputeVelocityAlongPath() → VelocityComputed
+RescueDrone_EnemyAILogic_State_Pursuit : On() → VelocityComputed
 RescueDrone_EnemyAILogic_State_Ramming : DashToPlayer() → VelocityComputed
 RescueDrone_EnemyAILogic_State_Ramming : OnEnter → EnableRamCollision
 RescueDrone_EnemyAILogic_State_Ramming : OnExit → EnableRamCollision
