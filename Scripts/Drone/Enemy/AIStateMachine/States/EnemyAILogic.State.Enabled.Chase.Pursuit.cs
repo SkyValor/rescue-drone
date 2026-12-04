@@ -24,6 +24,14 @@ public partial class EnemyAILogic
             private readonly Color DebugPathEndColor = new(Colors.Purple, 0.4f);
             private Vector3? DebugIdealTarget;
             
+            private readonly float[] PitchAngles = [ Mathf.DegToRad(0f), Mathf.DegToRad(20f), Mathf.DegToRad(-20f) ];
+            private readonly float[] YawAngles = // TODO: Check if more angles are not necessary !!
+            [
+                Mathf.DegToRad(25f), Mathf.DegToRad(-25f),
+                Mathf.DegToRad(50f), Mathf.DegToRad(-50f),
+                Mathf.DegToRad(80f), Mathf.DegToRad(-80f)
+            ];
+            
             private Vector3 previousPlayerPosition;
             private Vector3 estimatedPlayerVelocity;
             private bool hasPlayerSample;
@@ -76,31 +84,31 @@ public partial class EnemyAILogic
             public override Transition On(in Input.PhysicsTick input)
             {
                 base.On(input);
-
                 var data = Get<Data>();
-                var enemy = Get<EnemyAIDrone>();
-                var settings = Get<EnemyDroneSettings>();
 
                 // We do nothing in the first frame; we will have an estimate in the next one
                 if (!hasPlayerSample)
                 {
-                    previousPlayerPosition = Get<Data>().PlayerDrone.GlobalPosition;
+                    previousPlayerPosition = data.PlayerDrone.GlobalPosition;
                     hasPlayerSample = true;
                     return ToSelf();
                 }
-                
+
+                var enemy = Get<EnemyAIDrone>();
+                var settings = Get<EnemyDroneSettings>();
                 var deltaTime = (float) input.Delta;
-                var playerPosition = Get<Data>().PlayerDrone.GlobalPosition;
-                var moveDirection = GetPursuitDesiredDirection(playerPosition, enemy, deltaTime);
-                var targetSpeed = GetTargetSpeed(data, settings); // TODO: Technically this should be data.CurrentMaxSpeed
                 
+                var playerPosition = data.PlayerDrone.GlobalPosition;
+                var moveDirection = GetPursuitDesiredDirection(playerPosition, enemy, deltaTime);
+                if (moveDirection == Vector3.Zero)
+                    return To<Stay>();
+                
+                var targetSpeed = GetTargetSpeed(data, settings); // TODO: Technically this should be data.CurrentMaxSpeed
                 var desiredVelocity = moveDirection * targetSpeed;
                 var velocity = enemy.Velocity;
                 velocity = velocity.Lerp(desiredVelocity, data.CurrentAcceleration * deltaTime); // TODO: Accelerate or decelerate !!
                 Output(new Output.VelocityComputed(velocity));
 
-                // ComputeVelocity(input.Delta, targetSpeed, false);
-                
                 if (moveDirection != Vector3.Zero)
                     ComputeSmoothRotation(enemy, moveDirection, settings.TurnSpeed, deltaTime);
 
@@ -189,27 +197,21 @@ public partial class EnemyAILogic
                 var pursuitTargetVoxel = GetTargetVoxel(pursuitTarget);
                 if (pursuitTargetVoxel is null || pursuitTargetVoxel.IsOccupied)
                 {
-                    // We cannot reach the pursuit target voxel
+                    // The ideal pursuit target is inaccessible.
+                    //
+                    // Calculate the next ideal pursuit target with Origin = PlayerEstimatedPosition and the vector = a DirectionVector a bit closer to OriginToEnemyVector
                 }
 
                 if (Get<Data>().EnemySvoNode == pursuitTargetVoxel)
-                {
-                    // We are on the target node
                     return Vector3.Zero;
-                }
                 
                 var enemySvoNode = Get<Data>().EnemySvoNode;
                 var minNodeSize = Get<IGameRepo>().SVO.Value.MinNodeSize;
                 var toTargetDirection = DirectionToTarget(pursuitTargetVoxel, enemySvoNode, minNodeSize);
 
-                if (toTargetDirection == Vector3.Zero)
-                {
-                    // We are on the target voxel node
-                    return Vector3.Zero;
-                }
-                
-                // Check for potential collision and evade if blocked
-                return ResolvePursuitEvasion(enemy, settings, toTargetDirection);
+                return toTargetDirection == Vector3.Zero 
+                    ? Vector3.Zero // We are on the target voxel node
+                    : ResolvePursuitEvasion(enemy, settings, toTargetDirection); // Check for potential collision and evade if blocked
             }
             
             private void UpdatePlayerVelocityEstimate(Vector3 playerPosition, float deltaTime)
@@ -249,29 +251,25 @@ public partial class EnemyAILogic
                 var enemyPosition = enemy.GlobalPosition;
                 var probeEnd = enemyPosition + targetDirection * settings.EvasionLookAhead;
                 if (IsPursuitSegmentClear(enemyPosition, probeEnd, enemy.DroneRadius))
-                {
                     return targetDirection;
-                }
                 
                 // Candidate yaw/pitch angles to steer around obstacles while keeping pursuit momentum
-                float[] yawAngles = [0.45f, -0.45f, 0.9f, -0.9f, 1.4f, -1.4f]; // TODO: Check if more angles are not necessary !!
-                float[] pitchAngles = [0.0f, 0.35f, -0.35f];
                 var bestEvadeDirection = Vector3.Zero;
                 var bestScore = -999f;
 
-                foreach (var pitch in pitchAngles)
+                foreach (var pitch in PitchAngles)
                 {
                     var pitchAxis = targetDirection.Cross(Vector3.Up);
                     if (pitchAxis.LengthSquared() < 0.001f)
-                        pitchAxis = enemy.Basis.X; // Enemy's right vector
+                        pitchAxis = enemy.Basis.X;
                     
                     pitchAxis = pitchAxis.Normalized();
 
-                    foreach (var yaw in yawAngles)
+                    foreach (var yaw in YawAngles)
                     {
                         var candidate = targetDirection
                             .Rotated(Vector3.Up, yaw)
-                            .Rotated(pitchAxis, pitch) // TODO: Does this not have to happen BEFORE the Rotated with Vector3.Up ?
+                            .Rotated(pitchAxis, pitch)
                             .Normalized();
                         
                         var candidateEnd = enemyPosition + candidate * settings.EvasionLookAhead;
