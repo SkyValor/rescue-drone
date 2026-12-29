@@ -83,27 +83,6 @@ public partial class EnemyAILogic
                 var idealTarget = playerPosition - toPlayerDirection * sweetSpot;
                 return idealTarget with { Y = playerPosition.Y + 2f }; // Hover slightly above eye level
             }
-
-            // TODO: Make TrackPlayerByDistance have a margin of error when in Stay state.
-
-            private void TrackPlayerByDistance(Vector3 playerPosition)
-            {
-                var distanceToPlayer = CheckDistanceToPlayer(playerPosition);
-                switch (distanceToPlayer)
-                {
-                    case PlayerDistanceType.CloseEnough:
-                        Input(new Input.PlayerDroneCloseEnough());
-                        break;
-                    case PlayerDistanceType.TooClose:
-                        Input(new Input.PlayerDroneTooClose());
-                        break;
-                    case PlayerDistanceType.TooFar:
-                        Input(new Input.PlayerDroneTooFar());
-                        break;
-                    default:
-                        throw new System.ArgumentOutOfRangeException();
-                }
-            }
             
             // We can only ascend/descend if the horizontal distance to the player is greater than
             // the stacking distance.
@@ -119,82 +98,6 @@ public partial class EnemyAILogic
             // If we are to Retreat (move away from the player), check if the movement is valid (check collisions)
             // If we are ascending/descending, take that into consideration as well. If the ascension/descension
             // is not possible, simply move away from the player until it is.
-            
-            private Vector3 CalculateDynamicPursuitTarget()
-            {
-                var data = Get<Data>();
-                var enemyVoxel = data.EnemySvoNode;
-                var playerVoxel = data.LastPlayerSvoNode;
-                var toPlayer = playerVoxel.Position - enemyVoxel.Position;
-                var toPlayerDistance = toPlayer.Length();
-                
-                // TODO:
-                // If we are at 'Stay' and the distance to player is between MinDistance and MaxDistance,
-                // no need to change. But the enemy needs to ascend/descend to be at eye-level.
-
-                // TODO:
-                // 'Chase' base class calculates distance to player and repath distance and calls virtual
-                // method RepathRequest(). Derived states override to dictate how to proceed.
-                
-                var svo = Get<IGameRepo>().SVO.Value;
-                var settings = Get<EnemyDroneSettings>();
-                var sweetSpot = (settings.MinDistance + settings.MaxDistance) * 0.5f;
-
-                var distanceError = sweetSpot - toPlayerDistance;
-                if (distanceError > 0)
-                {
-                    // The distance to sweet spot is greater than the distance to player. Because the player
-                    // is closer to us, we need to back away.
-
-                    // TODO: Input to Retreat and encapsulate this logic there.
-                    
-                    var retreatVoxel = FindRetreatVoxel(toPlayer.Inverse());
-                    if (retreatVoxel is not null) 
-                    {
-                        // Set this voxel node to be the target position and move the enemy drone there.
-                    }
-                }
-
-                if (distanceError < 0)
-                {
-                    // The distance to sweet spot is less than the distance to player. Because the player
-                    // is farther to us, we need to pursuit it.
-                    
-                    // TODO: Input to Pursuit and encapsulate this logic there.
-
-                    var pursuitVoxel = FindDynamicVoxel();
-                    if (pursuitVoxel is not null)
-                    {
-                        // Set this voxel node to be the target position and move the enemy drone there.
-                    }
-                }
-            }
-
-            private VoxelNode FindRetreatVoxel(Vector3 idealAwayDirection)
-            {
-                var bestDirection = Vector3.Zero;
-                var bestScore = -1f;
-                
-                float[] PitchOffsets = [Mathf.DegToRad(0), Mathf.DegToRad(30), Mathf.DegToRad(-30)];
-                float[] YawOffsets =
-                [
-                    Mathf.DegToRad(0),
-                    Mathf.DegToRad(30), Mathf.DegToRad(-30),
-                    Mathf.DegToRad(60), Mathf.DegToRad(-60),
-                    Mathf.DegToRad(90), Mathf.DegToRad(-90)
-                ];
-
-                foreach (var pitch in PitchOffsets)
-                {
-                    foreach (var yaw in YawOffsets)
-                    {
-                        var candidateDirection = idealAwayDirection
-                            .Rotated(Vector3.Up, yaw)
-                            .Rotated(idealAwayDirection.Cross(Vector3.Up).Normalized(), pitch)
-                            .Normalized();
-                    }
-                }
-            }
             
         }
     }

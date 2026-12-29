@@ -78,7 +78,8 @@ public partial class EnemyDroneSettings : Resource
     public float MaxDistance = 7f;
 
     /// <summary>
-    /// The ideal distance between <see cref="MinDistance"/> and <see cref="MaxDistance"/>.
+    /// The ideal horizontal distance between <see cref="MinDistance"/> and <see cref="MaxDistance"/>.
+    /// It represents where the enemy drone should be relative to the player drone when pursuing.
     /// </summary>
     public float SweetSpot
     {

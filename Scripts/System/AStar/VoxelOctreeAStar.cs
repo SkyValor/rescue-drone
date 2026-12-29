@@ -24,6 +24,8 @@ public interface IPathfindSVO
     /// Returns the IDs of navigable points in the A* graph that are connected to the given ID.
     /// </summary>
     long[] GetPointConnections(int pointId);
+
+    bool IsPathClear(Vector3 start, Vector3 end, World3D world, float droneRadius, Rid[] exclude = null);
 }
 
 public class VoxelOctreeAStar : IPathfindSVO, System.IDisposable

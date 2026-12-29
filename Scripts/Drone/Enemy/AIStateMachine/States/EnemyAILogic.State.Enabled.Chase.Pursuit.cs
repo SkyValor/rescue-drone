@@ -1,5 +1,7 @@
 ﻿namespace RescueDrone;
 
+using System.Collections.Generic;
+using System.Linq;
 using Chickensoft.Introspection;
 using Godot;
 
@@ -24,13 +26,21 @@ public partial class EnemyAILogic
             private readonly Color DebugPathEndColor = new(Colors.Purple, 0.4f);
             private Vector3? DebugIdealTarget;
             
-            private readonly float[] PitchAngles = [ Mathf.DegToRad(0f), Mathf.DegToRad(20f), Mathf.DegToRad(-20f) ];
+            private readonly float[] PitchAngles = [ Mathf.DegToRad(0f), Mathf.DegToRad(35f), Mathf.DegToRad(-35f) ];
             private readonly float[] YawAngles = // TODO: Check if more angles are not necessary !!
             [
                 Mathf.DegToRad(25f), Mathf.DegToRad(-25f),
                 Mathf.DegToRad(50f), Mathf.DegToRad(-50f),
                 Mathf.DegToRad(80f), Mathf.DegToRad(-80f)
             ];
+            
+            private readonly float[] CenterAngles =
+            [
+                Mathf.DegToRad(0f), Mathf.DegToRad(45f), Mathf.DegToRad(90f), Mathf.DegToRad(135f),
+                Mathf.DegToRad(180f), Mathf.DegToRad(225f), Mathf.DegToRad(270f), Mathf.DegToRad(315f)
+            ];
+
+            private Vector3 idealTarget;
             
             private Vector3 previousPlayerPosition;
             private Vector3 estimatedPlayerVelocity;
@@ -81,6 +91,107 @@ public partial class EnemyAILogic
             //     return ToSelf();
             // }
 
+            private void SetupTheIdealTargetPosition()
+            {
+                if (SetTargetByLineOfSight()) return;
+                if (SetTargetBySurroundCandidates()) return;
+            }
+            
+            private bool SetTargetByLineOfSight()
+            {
+                var playerSvoNode = Get<Data>().LastPlayerSvoNode;
+                var enemySvoNode = Get<Data>().EnemySvoNode;
+
+                var toEnemy = playerSvoNode.Position.DirectionTo(enemySvoNode.Position);
+                var candidatePosition = playerSvoNode.Position + toEnemy * Get<EnemyDroneSettings>().SweetSpot;
+
+                var svo = Get<IGameRepo>().SVO.Value;
+                var candidateSvoNode = svo.GetNodeAtPositionPrecise(candidatePosition);
+                if (candidateSvoNode is null || candidateSvoNode.IsOccupied) return false;
+                
+                if (!IsPathClear(enemySvoNode.Position, candidateSvoNode.Position)) return false;
+                if (!IsPathClear(candidateSvoNode.Position, playerSvoNode.Position)) return false;
+
+                idealTarget = candidateSvoNode.Position;
+                return true;
+            }
+
+            private bool SetTargetBySurroundCandidates()
+            {
+                var player = Get<Data>().PlayerDrone;
+                var enemy = Get<EnemyAIDrone>();
+
+                var candidates = GetSurroundCandidates();
+                
+                // Set path
+                var idealCandidate = candidates[0];
+                Get<Data>().SvoPath = idealCandidate.Key;
+                Get<Data>().CurrentPathIndex = idealCandidate.Key.Length == 1 ? 0 : 1;
+            }
+
+            private List<KeyValuePair<Vector3[], float>> GetSurroundCandidates()
+            {
+                var playerSvoNode = Get<Data>().LastPlayerSvoNode;
+                var enemySvoNode = Get<Data>().EnemySvoNode;
+                var candidates = new List<KeyValuePair<Vector3[], float>>();
+
+                foreach (var centerAngle in CenterAngles)
+                {
+                    var direction = Vector3.Forward.Rotated(Vector3.Up, centerAngle);
+                    var candidate = GetCandidatePoint(playerSvoNode.Position, direction);
+                    if (candidate is null) continue;
+
+                    var candidatePosition = (Vector3) candidate;
+                    var path = GeneratePathway(enemySvoNode.Position, candidatePosition);
+                    if (path is null) continue;
+
+                    candidates.Add(new KeyValuePair<Vector3[], float>(path, PathDistanceSquared(path)));
+                }
+
+                candidates = candidates.OrderByDescending(pair => pair.Value).ToList();
+                return candidates;
+            }
+
+            private static float PathDistanceSquared(Vector3[] path)
+            {
+                var distance = 0f;
+                if (path.Length <= 1) return distance;
+
+                for (int i = 0; i < path.Length - 1; i++)
+                {
+                    distance += path[i].DistanceSquaredTo(path[i + 1]);
+                }
+
+                return distance;
+            }
+
+            private Vector3? GetCandidatePoint(Vector3 origin, Vector3 direction)
+            {
+                var settings = Get<EnemyDroneSettings>();
+                var target = origin + direction * settings.SweetSpot;
+                var query = new PhysicsRayQueryParameters3D
+                {
+                    From = origin,
+                    To = target,
+                    CollisionMask = (1 << 4 - 1) | (1 << 8 - 1), // Buildings are set in layer 4. Invisible boundaries in 8.
+                    Exclude = [Get<Data>().PlayerDrone.GetRid()]
+                };
+
+                var result = Get<World3D>().DirectSpaceState.IntersectRay(query);
+                if (result.Count == 0) return target;
+                
+                // In case of collision, check if distance is greater than MinDistance.
+                var collisionPosition = result["position"].AsVector3();
+                if (origin.DistanceTo(collisionPosition) >= settings.MinDistance) return target;
+
+                return null;
+            }
+
+            private bool IsPathClear(Vector3 start, Vector3 end)
+            {
+                return Get<IPathfindSVO>().IsPathClear(start, end, Get<World3D>(), Get<EnemyAIDrone>().DroneRadius, [Get<EnemyAIDrone>().GetRid()]);
+            }
+            
             public override Transition On(in Input.PhysicsTick input)
             {
                 base.On(input);
@@ -106,13 +217,22 @@ public partial class EnemyAILogic
                 var targetSpeed = GetTargetSpeed(data, settings); // TODO: Technically this should be data.CurrentMaxSpeed
                 var desiredVelocity = moveDirection * targetSpeed;
                 var velocity = enemy.Velocity;
-                velocity = velocity.Lerp(desiredVelocity, data.CurrentAcceleration * deltaTime); // TODO: Accelerate or decelerate !!
+                var speedBleedingFactor = GetSpeedBleedingFactor(velocity, desiredVelocity, settings);
+                velocity = velocity.Lerp(desiredVelocity, speedBleedingFactor * deltaTime);
                 Output(new Output.VelocityComputed(velocity));
 
                 if (moveDirection != Vector3.Zero)
                     ComputeSmoothRotation(enemy, moveDirection, settings.TurnSpeed, deltaTime);
 
                 return ToSelf();
+            }
+
+            private static float GetSpeedBleedingFactor(Vector3 velocity, Vector3 desiredVelocity, 
+                EnemyDroneSettings settings)
+            {
+                return velocity.LengthSquared() < desiredVelocity.LengthSquared()
+                    ? settings.Acceleration
+                    : settings.Deceleration;
             }
 
             private static float GetTargetSpeed(Data data, EnemyDroneSettings settings)
@@ -194,12 +314,11 @@ public partial class EnemyAILogic
                 UpdatePlayerVelocityEstimate(playerPosition, deltaTime);
                 var settings = Get<EnemyDroneSettings>();
                 var pursuitTarget = GetPursuitTarget(playerPosition, enemy, settings);
-                var pursuitTargetVoxel = GetTargetVoxel(pursuitTarget);
+                
+                var pursuitTargetVoxel = GetVoxelNode(pursuitTarget);
                 if (pursuitTargetVoxel is null || pursuitTargetVoxel.IsOccupied)
                 {
-                    // The ideal pursuit target is inaccessible.
-                    //
-                    // Calculate the next ideal pursuit target with Origin = PlayerEstimatedPosition and the vector = a DirectionVector a bit closer to OriginToEnemyVector
+         
                 }
 
                 if (Get<Data>().EnemySvoNode == pursuitTargetVoxel)
@@ -224,12 +343,46 @@ public partial class EnemyAILogic
 
             private Vector3 GetPursuitTarget(Vector3 playerPosition, EnemyAIDrone enemy, EnemyDroneSettings settings)
             {
+                var pursuitTarget = GetTargetFromPlayerRelative(playerPosition, enemy, settings);
+                if (IsPursuitTargetValid(pursuitTarget)) return pursuitTarget;
+                
+                pursuitTarget = GetTargetFromPlayerToEnemy(playerPosition, pursuitTarget, settings);
+                if (IsPursuitTargetValid(pursuitTarget)) return pursuitTarget;
+                
+                pursuitTarget = GetTargetFromPlayerBack(playerPosition, settings);
+                if (IsPursuitTargetValid(pursuitTarget)) return pursuitTarget;
+
+                // Return current position when pursuit is not currently possible.
+                return enemy.GlobalPosition;
+            }
+
+            private Vector3 GetTargetFromPlayerRelative(Vector3 playerPosition, EnemyAIDrone enemy, 
+                EnemyDroneSettings settings)
+            {
                 var expectedPlayerPosition = playerPosition + estimatedPlayerVelocity * settings.PredictionTime;
                 var toEnemyDirection = (enemy.GlobalPosition - playerPosition).Normalized();
                 return expectedPlayerPosition + toEnemyDirection * settings.SweetSpot;
             }
 
-            private VoxelNode GetTargetVoxel(Vector3 pursuitTarget)
+            private static Vector3 GetTargetFromPlayerToEnemy(Vector3 playerPosition, Vector3 enemyPosition, EnemyDroneSettings settings)
+            {
+                var toEnemy = (enemyPosition - playerPosition).Normalized();
+                return playerPosition + toEnemy * settings.SweetSpot;
+            }
+
+            private Vector3 GetTargetFromPlayerBack(Vector3 playerPosition, EnemyDroneSettings settings)
+            {
+                var backDirection = estimatedPlayerVelocity.Inverse().Normalized();
+                return playerPosition + backDirection * settings.SweetSpot;
+            }
+
+            private bool IsPursuitTargetValid(Vector3 pursuitTarget)
+            {
+                var voxel = GetVoxelNode(pursuitTarget);
+                return voxel is not null && voxel.IsEmpty;
+            }
+
+            private VoxelNode GetVoxelNode(Vector3 pursuitTarget)
             {
                 var svo = Get<IGameRepo>().SVO.Value;
                 return svo.GetNodeAtPositionPrecise(pursuitTarget);
